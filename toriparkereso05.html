@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Töri Párkereső - by BinderM</title>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Roboto Condensed', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #ADD8E6;
+            margin: 0;
+            padding: 20px;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+            font-weight: 700;
+        }
+
+        #timer-container {
+            font-family: 'Share Tech Mono', monospace;
+            font-size: 2em;
+            color: #333;
+            background-color: #f0f0f0;
+            padding: 10px 20px;
+            border-radius: 5px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+            margin-bottom: 20px;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            height: 600px;
+            border: 2px solid #ccc;
+            background-color: #fff;
+            overflow: hidden;
+            border-radius: 10px;
+        }
+
+        .card {
+            position: absolute;
+            cursor: grab;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+            transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out, opacity 0.5s ease;
+            z-index: 10;
+            user-select: none;
+            font-size: 1.2em;
+            text-align: center;
+            line-height: 1.2;
+            width: 200px;
+            box-sizing: border-box;
+        }
+
+        .card.concept {
+            background-color: #ADD8E6;
+            color: #333;
+        }
+
+        .card.definition {
+            background-color: #FFB6C1;
+            color: #333;
+        }
+
+        .card.dragging {
+            cursor: grabbing;
+            z-index: 20;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+        }
+
+        .card.matched {
+            cursor: default;
+            z-index: 15;
+            opacity: 0;
+        }
+
+    </style>
+</head>
+<body>
+
+    <h1>Töri párkereső - by BinderM</h1>
+    <div id="timer-container">90</div>
+    <div id="game-container"></div>
+
+    <audio id="correctSound" src="correct.mp3" preload="auto"></audio>
+    <audio id="incorrectSound" src="incorrect.mp3" preload="auto"></audio>
+    <audio id="gameEndSound" src="game-end.mp3" preload="auto"></audio>
+
+    <script>
+        const gameContainer = document.getElementById('game-container');
+        const timerDisplay = document.getElementById('timer-container');
+        
+        // Hangfájlok elérése
+        const correctSound = document.getElementById('correctSound');
+        const incorrectSound = document.getElementById('incorrectSound');
+        const gameEndSound = document.getElementById('gameEndSound');
+        
+        let timeLeft = 90;
+        let timerInterval;
+        let gameOver = false;
+
+        const data = {
+            "kulák": "A gazdag parasztok gúnyneve a Szovjetunióban és Magyarországon.",
+            "bolsevik": "Orosz kommunista.",
+            "személyi kultusz": "Egy politikai vezető kritika nélküli istenítése, dicsőítése... (szobrok, képek, ünnepségek stb.)",
+            "koncepciós per": "Előre eltervezett bírósági eljárás.",
+            "gyarmat": "Távoli elfoglalt és alávetett terület.",
+            "monopólium": "Kizárólagos kereskedelmi jog.",
+            "antiszemitizmus": "Zsidóellenesség.",
+            "fasizmus": "Olasz szélsőjobboldali politikai mozgalom, követőit fasisztának nevezték.",
+            "hitel": "Banki kölcsön, melyet részletekben kell visszafizetni.",
+            "tőkés": "Nagy vagyonnal rendelkező befektető, vállalkozó.",
+            "tőzsde": "Nyilvános, központosított és szervezett piac, ahol értékpapírokkal kereskednek.",
+            "részvény": "Tulajdonjogot megtestesítő értékpapír."
+        };
+
+        let cards = [];
+        let matches = 0;
+        let isDragging = false;
+        let activeCard = null;
+        let dragOffset = { x: 0, y: 0 };
+        
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                timerDisplay.textContent = timeLeft;
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    gameOver = true;
+                    alert('Lejárt az idő! A játéknak vége. Próbáld újra!');
+                    incorrectSound.play();
+                    // Játék újraindítása ha vége az idő
+                    // resetGame(); 
+                }
+            }, 1000);
+        }
+
+        function shuffle(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        function createCards() {
+            const concepts = Object.keys(data).map(key => ({
+                type: 'concept',
+                text: key,
+                matchId: key
+            }));
+            const definitions = Object.entries(data).map(([key, value]) => ({
+                type: 'definition',
+                text: value,
+                matchId: key
+            }));
+
+            const allCards = shuffle([...concepts, ...definitions]);
+
+            allCards.forEach(cardData => {
+                const cardElement = document.createElement('div');
+                cardElement.classList.add('card', cardData.type);
+                cardElement.textContent = cardData.text;
+                cardElement.dataset.matchId = cardData.matchId;
+                gameContainer.appendChild(cardElement);
+                positionCardRandomly(cardElement);
+                cards.push({
+                    element: cardElement,
+                    data: cardData,
+                    isMatched: false
+                });
+            });
+        }
+        
+        function positionCardRandomly(cardElement) {
+            const containerWidth = gameContainer.clientWidth;
+            const containerHeight = gameContainer.clientHeight;
+            
+            let x, y;
+            let overlap = true;
+            let attempts = 0;
+
+            while (overlap && attempts < 100) {
+                x = Math.random() * (containerWidth - cardElement.offsetWidth);
+                y = Math.random() * (containerHeight - cardElement.offsetHeight);
+
+                overlap = false;
+                for (const existingCard of cards) {
+                    if (existingCard.element.isSameNode(cardElement)) continue;
+
+                    const rect1 = {
+                        left: x,
+                        top: y,
+                        right: x + cardElement.offsetWidth,
+                        bottom: y + cardElement.offsetHeight
+                    };
+                    
+                    const rect2 = {
+                        left: parseFloat(existingCard.element.style.left),
+                        top: parseFloat(existingCard.element.style.top),
+                        right: parseFloat(existingCard.element.style.left) + existingCard.element.offsetWidth,
+                        bottom: parseFloat(existingCard.element.style.top) + existingCard.element.offsetHeight
+                    };
+
+                    if (!(rect1.right < rect2.left || 
+                          rect1.left > rect2.right || 
+                          rect1.bottom < rect2.top || 
+                          rect1.top > rect2.bottom)) {
+                        overlap = true;
+                        break;
+                    }
+                }
+                attempts++;
+            }
+            
+            cardElement.style.left = `${x}px`;
+            cardElement.style.top = `${y}px`;
+        }
+
+        function startDrag(e) {
+            if (activeCard && activeCard.isMatched || gameOver) return;
+
+            isDragging = true;
+            activeCard = cards.find(c => c.element === e.target);
+            if (!activeCard) return;
+
+            activeCard.element.classList.add('dragging');
+            const rect = activeCard.element.getBoundingClientRect();
+            dragOffset.x = e.clientX - rect.left;
+            dragOffset.y = e.clientY - rect.top;
+        }
+
+        function drag(e) {
+            if (!isDragging || !activeCard || gameOver) return;
+
+            let newX = e.clientX - gameContainer.getBoundingClientRect().left - dragOffset.x;
+            let newY = e.clientY - gameContainer.getBoundingClientRect().top - dragOffset.y;
+
+            newX = Math.max(0, Math.min(newX, gameContainer.clientWidth - activeCard.element.clientWidth));
+            newY = Math.max(0, Math.min(newY, gameContainer.clientHeight - activeCard.element.clientHeight));
+
+            activeCard.element.style.left = `${newX}px`;
+            activeCard.element.style.top = `${newY}px`;
+        }
+
+        function endDrag(e) {
+            if (!isDragging || !activeCard || gameOver) return;
+
+            isDragging = false;
+            activeCard.element.classList.remove('dragging');
+
+            const currentCard = activeCard;
+            let foundMatch = false;
+
+            cards.forEach(otherCard => {
+                if (otherCard === currentCard || otherCard.isMatched) return;
+
+                if (checkCollision(currentCard.element, otherCard.element)) {
+                    if (currentCard.data.matchId === otherCard.data.matchId &&
+                        currentCard.data.type !== otherCard.data.type) {
+
+                        currentCard.isMatched = true;
+                        otherCard.isMatched = true;
+                        matches++;
+
+                        // Eltünteti a kártyákat és lejátsza a hangot
+                        currentCard.element.classList.add('matched');
+                        otherCard.element.classList.add('matched');
+                        correctSound.play();
+
+                        foundMatch = true;
+
+                        if (matches === Object.keys(data).length) {
+                            clearInterval(timerInterval);
+                            alert('Gratulálok, minden párt megtaláltál! 🎉');
+                            gameEndSound.play();
+                            gameOver = true;
+                        }
+
+                    } else {
+                        // Rossz párosítás, lejátsza a hangot és visszaugrik
+                        incorrectSound.play();
+                        alert('Rossz párosítás! Próbáld újra.');
+                        positionCardRandomly(currentCard.element);
+                    }
+                }
+            });
+
+            activeCard = null;
+        }
+
+        function checkCollision(element1, element2) {
+            const rect1 = element1.getBoundingClientRect();
+            const rect2 = element2.getBoundingClientRect();
+
+            return !(rect1.right < rect2.left ||
+                     rect1.left > rect2.right ||
+                     rect1.bottom < rect2.top ||
+                     rect1.top > rect2.bottom);
+        }
+
+        gameContainer.addEventListener('mousedown', startDrag);
+        window.addEventListener('mousemove', drag);
+        window.addEventListener('mouseup', endDrag);
+
+        createCards();
+        startTimer();
+    </script>
+
+</body>
+</html>
